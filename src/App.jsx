@@ -2027,26 +2027,74 @@ function RestaurantMenuPanel({round,restaurants=[],onAssign,busy,onAdd,onSaveIte
 }
 function RestaurantOrderSummary({ round }) {
   const grouped = useMemo(() => {
-    const map = new Map();
+    const categories = new Map();
+    const menuItems = round.menuItems || round.menu_items || [];
+    const categoryNames = {
+      Fish: 'أسماك', 'السمك': 'أسماك',
+      Shrimp: 'جمبري', 'الجمبري': 'جمبري',
+      Soups: 'شوربة', 'الشوربات': 'شوربة',
+      'Rice & Sides': 'الأرز والأطباق الجانبية', 'الأرز والأطباق الجانبية': 'الأرز والأطباق الجانبية',
+      Salads: 'سلطات', 'السلطات': 'سلطات',
+      'Other Items': 'أصناف أخرى', 'أصناف أخرى': 'أصناف أخرى',
+      'Beef Burger': 'برجر لحم', 'برجر لحم': 'برجر لحم',
+      'Chicken Burger': 'برجر دجاج', 'برجر دجاج': 'برجر دجاج',
+      Meals: 'وجبات', 'وجبات': 'وجبات',
+      Sandwiches: 'سندوتشات', 'السندوتشات': 'سندوتشات',
+      Pizza: 'بيتزا', 'بيتزا': 'بيتزا',
+      Casseroles: 'طواجن', 'الطواجن': 'طواجن'
+    };
+    const prefixNames = Object.keys(categoryNames).sort((x,y)=>y.length-x.length);
     for (const order of round.orders || []) {
       for (const item of order.order_items || order.items || []) {
         const label = cleanItemLabel(item.description || '');
         if (!label) continue;
-        const key = normalizeItemName(label);
-        const current = map.get(key) || { key, label, quantity: 0, employees: new Map() };
+        const parts = label.split(/\s+[—–-]\s+/).map(x=>x.trim()).filter(Boolean);
+        const prefix = parts.length > 1 ? parts[0] : '';
+        const prefixCategory = prefixNames.find(name => normalizeItemName(name) === normalizeItemName(prefix));
+        const remainder = prefixCategory ? parts.slice(1) : parts;
+        const searchable = normalizeItemName(remainder.join(' '));
+        const menuItem = menuItems
+          .filter(row => row.name && searchable.includes(normalizeItemName(row.name)))
+          .sort((x,y)=>normalizeItemName(y.name).length-normalizeItemName(x.name).length)[0];
+        const rawCategory = menuItem?.category || prefixCategory || 'أصناف أخرى';
+        const category = categoryNames[rawCategory] || rawCategory;
+        let detailParts = [];
+        if (menuItem) {
+          detailParts = [menuItem.subcategory, menuItem.preparation].filter(Boolean);
+          const matchedName = remainder.find(part => normalizeItemName(part).includes(normalizeItemName(menuItem.name)));
+          const variant = matchedName
+            ? matchedName.replace(new RegExp(menuItem.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '').replace(/^\s*[—–-]\s*/, '').trim()
+            : '';
+          if (variant) detailParts.push(variant);
+          if (!detailParts.length) detailParts = remainder;
+        } else {
+          detailParts = remainder;
+        }
+        const detail = cleanItemLabel(detailParts.join(' — ')) || label;
+        const key = normalizeItemName(detail);
+        if (!categories.has(category)) categories.set(category, new Map());
+        const items = categories.get(category);
+        const current = items.get(key) || { key: category + '|' + key, label: detail, quantity: 0, employees: new Map() };
         const quantity = Math.max(1, Number(item.quantity) || 1);
         current.quantity += quantity;
         const employee = String(order.employee_name || '').trim() || 'غير محدد';
         current.employees.set(employee, (current.employees.get(employee) || 0) + quantity);
-        map.set(key, current);
+        items.set(key, current);
       }
     }
-    return [...map.values()]
-      .map(item => ({ ...item, employees: [...item.employees.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ar')) }))
-      .sort((a, b) => a.label.localeCompare(b.label, 'ar'));
-  }, [round.orders]);
+    return [...categories.entries()]
+      .map(([name, items]) => ({
+        name,
+        items: [...items.values()]
+          .map(item => ({ ...item, employees: [...item.employees.entries()].sort((x,y)=>x[0].localeCompare(y[0], 'ar')) }))
+          .sort((x,y)=>x.label.localeCompare(y.label,'ar')),
+        quantity: [...items.values()].reduce((sum,item)=>sum+item.quantity,0)
+      }))
+      .sort((x,y)=>x.name.localeCompare(y.name,'ar'));
+  }, [round.orders, round.menuItems, round.menu_items]);
 
-  const totalUnits = grouped.reduce((sum, item) => sum + item.quantity, 0);
+  const allItems = grouped.flatMap(category => category.items);
+  const totalUnits = grouped.reduce((sum, category) => sum + category.quantity, 0);
   const message = [
     '🍽️ FORKS UP | HALL NO. 213',
     '📋 تجميع طلب المطعم',
@@ -2055,13 +2103,16 @@ function RestaurantOrderSummary({ round }) {
     `عدد الموظفين: ${new Set((round.orders || []).map(order => order.employee_name).filter(Boolean)).size}`,
     `إجمالي الوحدات: ${totalUnits}`,
     '════════════════',
-    ...grouped.map((item, index) => [
-      `${index + 1}. ${item.label} × ${item.quantity}`,
-      `   الطلبات: ${item.employees.map(([name, quantity]) => `${name} (${quantity})`).join('، ')}`
-    ].join('\\n')),
+    ...grouped.flatMap(category => [
+      `\n【 ${category.name} — ${category.quantity} 】`,
+      ...category.items.map(item => [
+        `• ${item.label} × ${item.quantity}`,
+        `  الطلبات: ${item.employees.map(([name, quantity]) => `${name} (${quantity})`).join('، ')}`
+      ].join('\n'))
+    ]),
     '',
     'Bite Together. Order Smarter.'
-  ].filter(Boolean).join('\\n');
+  ].filter(Boolean).join('\n');
 
   const copy = async () => {
     try {
@@ -2076,26 +2127,34 @@ function RestaurantOrderSummary({ round }) {
     <div className="panel-title">
       <div>
         <h3>تجميع طلب المطعم</h3>
-        <p className="muted">كل الأصناف من جميع الموظفين مجمّعة حسب الاسم، لتعرف الكمية النهائية التي ستطلبها من المطعم.</p>
+        <p className="muted">الأصناف مجمّعة حسب القسم الرئيسي، ثم النوع وطريقة التحضير، مع إجمالي كل صنف.</p>
       </div>
-      <strong>{grouped.length} أصناف</strong>
+      <strong>{allItems.length} أصناف</strong>
     </div>
     {!grouped.length ? <div className="empty-inline">لا توجد طلبات مسجلة في هذه الجولة حتى الآن.</div> : <>
       <div className="summary-grid" style={{ marginBottom: 16 }}>
         <Stat label="إجمالي الوحدات المطلوبة" value={totalUnits} />
         <Stat label="عدد الموظفين" value={new Set((round.orders || []).map(order => order.employee_name).filter(Boolean)).size} />
-        <Stat label="عدد الأصناف المختلفة" value={grouped.length} />
+        <Stat label="عدد الأصناف المختلفة" value={allItems.length} />
       </div>
-      <div style={{ display: 'grid', gap: 10 }}>
-        {grouped.map((item, index) => <div key={item.key} style={{ border: '1px solid var(--line,#e6dfd0)', borderRadius: 12, padding: 14, display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: 8, alignItems: 'center' }}>
-          <div>
-            <b>{index + 1}. {item.label}</b>
-            <div className="muted" style={{ fontSize: 13, marginTop: 5 }}>
-              {item.employees.map(([name, quantity]) => `${name} (${quantity})`).join(' · ')}
-            </div>
+      <div style={{ display: 'grid', gap: 14 }}>
+        {grouped.map(category => <section key={category.name} style={{ border: '1px solid var(--line,#e6dfd0)', borderRadius: 12, overflow: 'hidden' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '12px 14px', background: 'var(--soft,#f7f3eb)' }}>
+            <b style={{ fontSize: 17 }}>{category.name}</b>
+            <strong style={{ color: 'var(--primary,#174b3b)', fontSize: 19 }}>× {category.quantity}</strong>
           </div>
-          <strong style={{ color: 'var(--primary,#174b3b)', fontSize: 22, whiteSpace: 'nowrap' }}>× {item.quantity}</strong>
-        </div>)}
+          <div style={{ display: 'grid', gap: 0, padding: '0 12px' }}>
+            {category.items.map(item => <div key={item.key} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: 8, alignItems: 'center', padding: '12px 2px', borderBottom: '1px solid var(--line,#e6dfd0)' }}>
+              <div>
+                <b>{item.label}</b>
+                <div className="muted" style={{ fontSize: 13, marginTop: 5 }}>
+                  {item.employees.map(([name, quantity]) => `${name} (${quantity})`).join(' · ')}
+                </div>
+              </div>
+              <strong style={{ color: 'var(--primary,#174b3b)', fontSize: 20, whiteSpace: 'nowrap' }}>× {item.quantity}</strong>
+            </div>)}
+          </div>
+        </section>)}
       </div>
       <div className="inline-actions" style={{ marginTop: 16 }}>
         <button className="secondary" onClick={copy}>نسخ الملخص</button>
