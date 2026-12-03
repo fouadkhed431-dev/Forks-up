@@ -48,7 +48,7 @@ create or replace function public.forksup_prevent_duplicate_round_employee_order
 returns trigger
 language plpgsql
 set search_path=public
-as $
+as $$
 declare
   v_normalized text := lower(regexp_replace(trim(coalesce(new.employee_name,'')), '[[:space:]]+', ' ', 'g'));
 begin
@@ -62,7 +62,7 @@ begin
   end if;
   return new;
 end;
-$;
+$$;
 
 drop trigger if exists forksup_orders_unique_employee_per_round on public.orders;
 create trigger forksup_orders_unique_employee_per_round
