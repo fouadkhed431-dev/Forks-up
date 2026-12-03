@@ -149,7 +149,7 @@ function App() {
 
   const loadEmployees = useCallback(async () => {
     if (!session?.user?.id) return [];
-    const { data, error: queryError } = await supabase.from('employee_directory').select('id,employee_name,category,sort_order,normalized_name').order('sort_order').order('category').order('employee_name');
+    const { data, error: queryError } = await supabase.from('employee_directory').select('id,employee_name,category,sort_order,normalized_name,is_active').order('sort_order').order('category').order('employee_name');
     if (queryError) throw queryError;
     setEmployees(data || []);
     return data || [];
@@ -215,7 +215,7 @@ function App() {
     const [menuResult, requestResult, employeeResult, categoriesResult] = await Promise.all([
       effectiveMenuId ? supabase.from('restaurant_menu_items').select('*').eq('menu_id', effectiveMenuId).eq('active', true).order('sort_order').order('name') : Promise.resolve({ data: [], error: null }),
       restaurantId ? supabase.from('menu_item_requests').select('*').eq('round_id', id).order('created_at', { ascending: true }) : Promise.resolve({ data: [], error: null }),
-      supabase.from('employee_directory').select('id,employee_name,category,sort_order,normalized_name').order('sort_order').order('category').order('employee_name'),
+      supabase.from('employee_directory').select('id,employee_name,category,sort_order,normalized_name,is_active').order('sort_order').order('category').order('employee_name'),
       effectiveMenuId ? supabase.from('restaurant_menu_categories').select('*').eq('menu_id', effectiveMenuId).order('sort_order').order('name') : Promise.resolve({ data: [], error: null })
     ]);
     for (const result of [menuResult, requestResult, employeeResult, categoriesResult]) if (result.error) throw result.error;
@@ -499,6 +499,8 @@ function App() {
   };
 
   const saveEmployee = async employee => {
+    const cleanName = String(employee.employee_name || '').trim().replace(/\\s+/g, ' ');
+    if (cleanName.split(' ').length !== 2 || cleanName.split(' ').some(part => part.length < 2)) { report(new Error('يجب أن يتكون اسم الموظف من كلمتين فقط.')); return; }
     setBusy(true);
     setError('');
     try {
@@ -519,7 +521,7 @@ function App() {
       if (nameChanged || categoryChanged) {
         const { error: saveError } = await supabase.rpc('admin_update_employee', {
           p_employee_id: employee.id,
-          p_employee_name: employee.employee_name.trim(),
+          p_employee_name: cleanName,
           p_category: (employee.category || '').trim(),
           p_sort_order: nextOrder
         });
@@ -532,6 +534,50 @@ function App() {
       await loadEmployees().catch(() => {});
       report(err);
     } finally { setBusy(false); }
+  };
+
+  const addEmployee = async employee => {
+    const cleanName = String(employee.employee_name || '').trim().replace(/\\s+/g, ' ');
+    if (cleanName.split(' ').length !== 2 || cleanName.split(' ').some(part => part.length < 2)) {
+      report(new Error('يجب كتابة الاسم الثنائي فقط: الاسم الأول واسم العائلة.'));
+      return false;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const normalized = cleanName.toLocaleLowerCase('en');
+      const { data, error: insertError } = await supabase.from('employee_directory').insert({
+        created_by: session.user.id,
+        employee_name: cleanName,
+        normalized_name: normalized,
+        category: employee.category || '',
+        sort_order: employees.length,
+        is_active: true
+      }).select('id,employee_name,category,sort_order,normalized_name,is_active').single();
+      if (insertError) {
+        if (insertError.code === '23505') throw new Error('هذا الموظف مسجل بالفعل. ابحث عنه أو أعد تفعيله من قائمة الموقوفين.');
+        throw insertError;
+      }
+      await loadEmployees();
+      if (activeId) await loadRound(activeId);
+      flash('تمت إضافة الموظف إلى القائمة المعتمدة');
+      return true;
+    } catch (err) { report(err); return false; }
+    finally { setBusy(false); }
+  };
+
+  const setEmployeeActive = async (employee, active) => {
+    const action = active ? 'إعادة تفعيل' : 'إيقاف';
+    if (!window.confirm(`${action} الموظف "${employee.employee_name}"؟ ${active ? 'سيظهر مجددًا في قائمة الطلب.' : 'سيختفي من قائمة الطلبات الجديدة، مع الاحتفاظ بكل طلباته وفواتيره السابقة.'}`)) return;
+    setBusy(true);
+    try {
+      const { error: updateError } = await supabase.from('employee_directory').update({ is_active: active }).eq('id', employee.id);
+      if (updateError) throw updateError;
+      await loadEmployees();
+      if (activeId) await loadRound(activeId);
+      flash(active ? 'تمت إعادة تفعيل الموظف' : 'تم إيقاف الموظف دون حذف سجلاته');
+    } catch (err) { report(err); }
+    finally { setBusy(false); }
   };
 
   const moveEmployee = async (employee, direction) => {
@@ -892,7 +938,7 @@ function App() {
           <div><h3>إدارة الموظفين</h3><p className="muted">تعديل الأسماء المسجلة، تقسيم الموظفين إلى مجموعات، والتحكم في ترتيب ظهورهم.</p></div>
           <button type="button" className="secondary" onClick={()=>setShowEmployeeManager(value=>!value)}>{showEmployeeManager ? 'إخفاء القائمة' : `إدارة ${employees.length} موظف`}</button>
         </div>
-        {showEmployeeManager && <EmployeeDirectoryPanel employees={employees} busy={busy} onSave={saveEmployee} onMove={moveEmployee} />}
+        {showEmployeeManager && <EmployeeDirectoryPanel employees={employees} busy={busy} onSave={saveEmployee} onMove={moveEmployee} onAdd={addEmployee} onArchive={setEmployeeActive} />}
       </section>
 
       <section className="panel card" style={{ marginTop: 24 }}>
@@ -1089,15 +1135,46 @@ function Stat({ label, value, onClick }) {
 
 // نافذة عرض أسماء المشاركين
 
-function EmployeeDirectoryPanel({ employees = [], busy, onSave, onMove }) {
+function EmployeeDirectoryPanel({ employees = [], busy, onSave, onMove, onAdd, onArchive }) {
   const [drafts, setDrafts] = useState({});
+  const [newName, setNewName] = useState('');
+  const [newCategory, setNewCategory] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
+  const [search, setSearch] = useState('');
+  const [localError, setLocalError] = useState('');
   const categories = [...new Set(employees.map(person => (person.category || '').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'));
   const getDraft = person => drafts[person.id] || { employee_name: person.employee_name, category: person.category || '', sort_order: person.sort_order ?? 0 };
-  const groups = [...new Set(employees.map(person => (person.category || '').trim() || 'بدون تصنيف'))];
-  return <div style={{display:'grid',gap:18,marginTop:16}}>
-    <div className="muted" style={{fontSize:13}}>تغيير الاسم ينعكس على الطلبات القديمة والمشاركين في الأصناف المشتركة، دون حذف أي طلب أو فاتورة. استخدم التصنيف مثل: الإدارة، الهندسة، التشغيل.</div>
-    {!employees.length ? <div className="empty-inline">لا توجد أسماء مسجلة بعد.</div> : groups.map(group => {
-      const rows = employees.filter(person => ((person.category || '').trim() || 'بدون تصنيف') === group).sort((a,b)=>(a.sort_order||0)-(b.sort_order||0)||a.employee_name.localeCompare(b.employee_name,'ar'));
+  const visibleEmployees = employees.filter(person => Boolean(person.is_active) !== showArchived)
+    .filter(person => `${person.employee_name} ${person.category || ''}`.toLocaleLowerCase('ar').includes(search.trim().toLocaleLowerCase('ar')));
+  const groups = [...new Set(visibleEmployees.map(person => (person.category || '').trim() || 'بدون تصنيف'))];
+
+  const add = async event => {
+    event.preventDefault();
+    setLocalError('');
+    const cleanName = newName.trim().replace(/\\s+/g, ' ');
+    if (cleanName.split(' ').length !== 2 || cleanName.split(' ').some(part => part.length < 2)) {
+      setLocalError('يجب كتابة الاسم الثنائي فقط: الاسم الأول واسم العائلة.');
+      return;
+    }
+    const ok = await onAdd({ employee_name: cleanName, category: newCategory.trim() });
+    if (ok) { setNewName(''); setNewCategory(''); }
+  };
+
+  return <div style={{display:'grid',gap:16,marginTop:16}}>
+    <div className="muted" style={{fontSize:13}}>أضف الموظفين المعتمدين، وعدّل الاسم أو المجموعة والترتيب. إيقاف الموظف يخفيه من قائمة الطلب دون حذف طلباته أو فواتيره السابقة. الاسم المطلوب كلمتان فقط.</div>
+    <form onSubmit={add} className="card" style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))',gap:10,padding:14,border:'1px solid var(--line,#e6dfd0)'}}>
+      <label>إضافة موظف جديد<input required value={newName} maxLength="100" placeholder="مثال: أحمد محمد" onChange={e=>setNewName(e.target.value)}/></label>
+      <label>المجموعة / القسم<input list="employee-category-options" value={newCategory} maxLength="60" placeholder="مثلاً: الهندسة" onChange={e=>setNewCategory(e.target.value)}/></label>
+      <div style={{display:'flex',alignItems:'end'}}><button className="primary" disabled={busy}>＋ إضافة الموظف</button></div>
+      {localError && <small className="inline-error" style={{gridColumn:'1/-1'}}>{localError}</small>}
+    </form>
+    <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
+      <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="ابحث باسم الموظف أو القسم" style={{flex:'1 1 190px'}}/>
+      <button type="button" className={showArchived ? 'primary small-btn' : 'secondary small-btn'} onClick={()=>setShowArchived(v=>!v)}>{showArchived ? 'عرض الموظفين النشطين' : 'الموظفون الموقوفون'}</button>
+      <span className="muted" style={{fontSize:12}}>{visibleEmployees.length} موظف</span>
+    </div>
+    {!visibleEmployees.length ? <div className="empty-inline">{showArchived ? 'لا يوجد موظفون موقوفون.' : 'لا توجد أسماء مطابقة. أضف الموظف من النموذج أعلاه.'}</div> : groups.map(group => {
+      const rows = visibleEmployees.filter(person => ((person.category || '').trim() || 'بدون تصنيف') === group).sort((a,b)=>(a.sort_order||0)-(b.sort_order||0)||a.employee_name.localeCompare(b.employee_name,'ar'));
       return <div key={group} style={{display:'grid',gap:10}}>
         <h4 style={{margin:'0 0 2px',color:'var(--primary,#174b3b)'}}>{group} <small className="muted">({rows.length})</small></h4>
         {rows.map((person,index)=>{
@@ -1107,9 +1184,12 @@ function EmployeeDirectoryPanel({ employees = [], busy, onSave, onMove }) {
             <label>التصنيف<input list="employee-category-options" value={draft.category} maxLength="60" placeholder="مثلاً: الهندسة" onChange={e=>setDrafts(old=>({...old,[person.id]:{...getDraft(person),category:e.target.value}}))}/></label>
             <label>الترتيب<input type="number" min="0" max="9999" value={draft.sort_order} onChange={e=>setDrafts(old=>({...old,[person.id]:{...getDraft(person),sort_order:e.target.value}}))}/></label>
             <div style={{display:'flex',gap:4,flexWrap:'wrap'}}>
-              <button type="button" className="secondary small-btn" title="لأعلى" disabled={busy||index===0} onClick={()=>onMove(person,-1)}>↑</button>
-              <button type="button" className="secondary small-btn" title="لأسفل" disabled={busy||index===rows.length-1} onClick={()=>onMove(person,1)}>↓</button>
-              <button type="button" className="primary small-btn" disabled={busy||draft.employee_name.trim().length<2} onClick={()=>onSave({...person,...draft})}>حفظ</button>
+              {!showArchived && <>
+                <button type="button" className="secondary small-btn" title="لأعلى" disabled={busy||index===0} onClick={()=>onMove(person,-1)}>↑</button>
+                <button type="button" className="secondary small-btn" title="لأسفل" disabled={busy||index===rows.length-1} onClick={()=>onMove(person,1)}>↓</button>
+              </>}
+              <button type="button" className="primary small-btn" disabled={busy} onClick={()=>onSave({...person,...draft})}>حفظ</button>
+              <button type="button" className="secondary small-btn" disabled={busy} onClick={()=>onArchive(person,!showArchived)}>{showArchived ? 'إعادة تفعيل' : 'إيقاف'}</button>
             </div>
           </div>;
         })}
@@ -1589,7 +1669,7 @@ function GuestPage({ token, onBack }) {
         setError(
           message.includes('ROUND_CLOSED') ? 'انتهى استقبال الطلبات لهذه الجولة.' :
           message.includes('DUPLICATE_EMPLOYEE_ORDER') ? 'يوجد طلب مسجل بهذا الاسم بالفعل. تواصل مع المسؤول إذا أردت تعديله.' :
-          message.includes('INVALID_EMPLOYEE_NAME') ? 'اكتب اسمك بشكل صحيح.' :
+          message.includes('INVALID_EMPLOYEE_NAME') ? 'اكتب اسمك الثنائي فقط.' :\n          message.includes('EMPLOYEE_NOT_APPROVED') ? 'هذا الاسم غير موجود في قائمة الموظفين المعتمدة. تواصل مع المسؤول لإضافتك.' :
           'تعذر إرسال الطلب. حاول مرة أخرى أو تواصل مع المسؤول.'
         );
 
@@ -1642,7 +1722,7 @@ function GuestPage({ token, onBack }) {
 
         <form onSubmit={submit}>
           <label htmlFor="guest-employee-name">اسمك</label>
-          <input id="guest-employee-name" required minLength="2" maxLength="100" autoComplete="off" value={name} onChange={e => setName(e.target.value)} placeholder="اكتب اسمك الأول أو أول اسمين" />
+          <input id="guest-employee-name" required minLength="2" maxLength="100" autoComplete="off" value={name} onChange={e => setName(e.target.value)} placeholder="اختر اسمك الثنائي من القائمة" />
           {employeeSuggestions.length > 0 && <div className="employee-suggestions" role="listbox" aria-label="الأسماء المطابقة">
             {employeeSuggestions.map(person => <button type="button" role="option" key={person} onClick={() => setName(person)}>{person}</button>)}
           </div>}
