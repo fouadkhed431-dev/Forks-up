@@ -1568,9 +1568,15 @@ function MenuItemPicker({ menuItems = [], item, onChange }) {
       return;
     }
     const categoryLabel = categoryLabels[category] || category;
-    const description = category === 'بطاطس'
-      ? `${value} ${categoryLabel}`.trim()
-      : `${categoryLabel} — ${value}`.trim();
+    const chosen = inCategory.find(row => row.name === value);
+    const descriptionParts = category === 'السمك'
+      ? [categoryLabel, species, chosen?.preparation || value]
+      : category === 'الجمبري'
+        ? [categoryLabel, chosen?.preparation || value]
+        : category === 'بطاطس'
+          ? [value, categoryLabel]
+          : [categoryLabel, value];
+    const description = descriptionParts.filter(Boolean).join(' — ').trim();
     onChange({ description, menuItemName: value, customRequest: false, variant: '' });
   };
   return <div style={{display:'grid',gap:8}}>
