@@ -1634,8 +1634,17 @@ function GuestPage({ token, onBack }) {
       return;
     }
 
-    if (!name.trim() || name.trim().length < 2) {
-      setError('اكتب اسمك بشكل صحيح.');
+    const cleanEmployeeName = name.trim().replace(/\s+/g, ' ');
+    if (cleanEmployeeName.split(' ').length !== 2 || cleanEmployeeName.split(' ').some(part => part.length < 2)) {
+      setError('اكتب اسمك الثنائي فقط: الاسم الأول واسم العائلة.');
+      return;
+    }
+
+    const approvedName = (round?.employee_names || []).some(person =>
+      person.toLocaleLowerCase('ar') === cleanEmployeeName.toLocaleLowerCase('ar')
+    );
+    if (!approvedName) {
+      setError('اختر اسمك من قائمة الموظفين المعتمدة أو تواصل مع المسؤول لإضافتك.');
       return;
     }
 
@@ -1659,7 +1668,7 @@ function GuestPage({ token, onBack }) {
     try {
       const { error: submitError } = await supabase.rpc('submit_public_order', {
         p_token: token,
-        p_employee_name: name.trim(),
+        p_employee_name: cleanEmployeeName,
         p_items: payload
       });
 
