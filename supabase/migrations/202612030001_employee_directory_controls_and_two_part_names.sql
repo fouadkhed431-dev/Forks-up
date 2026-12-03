@@ -43,6 +43,32 @@ create trigger forksup_orders_two_part_name
 before insert or update of employee_name on public.orders
 for each row execute function public.forksup_validate_two_part_employee_name();
 
+-- Enforce one order per employee per round even if case or whitespace differs.
+create or replace function public.forksup_prevent_duplicate_round_employee_order()
+returns trigger
+language plpgsql
+set search_path=public
+as $
+declare
+  v_normalized text := lower(regexp_replace(trim(coalesce(new.employee_name,'')), '[[:space:]]+', ' ', 'g'));
+begin
+  if exists (
+    select 1 from public.orders o
+    where o.round_id=new.round_id
+      and o.id is distinct from new.id
+      and lower(regexp_replace(trim(o.employee_name), '[[:space:]]+', ' ', 'g'))=v_normalized
+  ) then
+    raise exception 'DUPLICATE_EMPLOYEE_ORDER';
+  end if;
+  return new;
+end;
+$;
+
+drop trigger if exists forksup_orders_unique_employee_per_round on public.orders;
+create trigger forksup_orders_unique_employee_per_round
+before insert or update of employee_name,round_id on public.orders
+for each row execute function public.forksup_prevent_duplicate_round_employee_order();
+
 -- Keep the existing employee ID and historical invoices; name edits update linked history.
 create or replace function public.admin_update_employee(
   p_employee_id uuid,
