@@ -2328,12 +2328,14 @@ function InvoicePanel({ round, busy, onSave, onPriceSave }) {
       {imageTarget.key === 'group' ? (
         (() => {
           const people = result.people.map(person => ({ name: person, bill: result.bills[person] }));
+          const pageCount = Math.min(3, Math.max(1, Math.ceil(people.length / 7)));
+          const pageSize = Math.ceil(people.length / pageCount);
           const pages = [];
-          for (let i = 0; i < people.length; i += 3) pages.push(people.slice(i, i + 3));
+          for (let i = 0; i < people.length; i += pageSize) pages.push(people.slice(i, i + pageSize));
           return pages.map((page, index) => <InvoiceImageCard key={index} refCallback={node => {
             if (!imageRefs.current.group) imageRefs.current.group = [];
             imageRefs.current.group[index] = node;
-          }} round={round} title={`كشف الحساب الجماعي · الصفحة ${index + 1} من ${pages.length}`} people={page} grandTotal={page.reduce((sum, person) => sum + Number(person.bill.total || 0), 0)} />);
+          }} round={round} title={`كشف الحساب الجماعي · الصفحة ${index + 1} من ${pages.length}`} people={page} grandTotal={result.grandTotal} showGrandTotal={index === pages.length - 1} />);
         })()
       ) : (
         <InvoiceImageCard refCallback={node => { imageRefs.current[imageTarget.key] = node; }} round={round} title={`كشف حساب: ${imageTarget.key}`} people={[{ name: imageTarget.key, bill: result.bills[imageTarget.key] }]} grandTotal={result.bills[imageTarget.key]?.total || 0} />
@@ -2346,7 +2348,7 @@ function safeFileName(value) {
   return String(value || 'Employee').replace(/[^\w\u0600-\u06FF-]+/g, '-').slice(0, 50);
 }
 
-function InvoiceImageCard({ refCallback, round, title, people, grandTotal }) {
+function InvoiceImageCard({ refCallback, round, title, people, grandTotal, showGrandTotal = true }) {
   return <div ref={refCallback} dir="rtl" style={{ width: '820px', boxSizing: 'border-box', padding: '42px', background: '#f7f3e9', color: '#252b28', fontFamily: 'Arial, sans-serif' }}>
     <div style={{ background: '#174b3b', color: '#fffaf0', borderRadius: '22px', padding: '26px 34px', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '22px' }}>
       <img src="/forks-up-192.png" alt="Forks Up" crossOrigin="anonymous" style={{ width: '116px', height: '116px', objectFit: 'contain', borderRadius: '16px', background: '#f7f3e9', flexShrink: 0 }} />
@@ -2365,9 +2367,9 @@ function InvoiceImageCard({ refCallback, round, title, people, grandTotal }) {
       </div>)}
       <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '14px', fontSize: '16px' }}><span>نصيب التوصيل والمصاريف</span><strong>{money(person.bill.delivery)}</strong></div>
     </div>)}
-    <div style={{ background: '#f5b66b', borderRadius: '18px', padding: '22px 26px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#26312b' }}>
-      <strong style={{ fontSize: '22px' }}>الإجمالي المطلوب</strong><strong style={{ fontSize: '30px' }}>{money(grandTotal)}</strong>
-    </div>
+    {showGrandTotal && <div style={{ background: '#f5b66b', borderRadius: '18px', padding: '22px 26px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#26312b' }}>
+      <strong style={{ fontSize: '22px' }}>إجمالي الفاتورة بالكامل</strong><strong style={{ fontSize: '30px' }}>{money(grandTotal)}</strong>
+    </div>}
     <div style={{ textAlign: 'center', color: '#647068', fontSize: '14px', marginTop: '22px' }}>Bite Together. Order Smarter.</div>
   </div>;
 }
