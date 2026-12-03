@@ -500,7 +500,7 @@ function App() {
 
   const saveEmployee = async employee => {
     const cleanName = String(employee.employee_name || '').trim().replace(/\s+/g, ' ');
-    if (cleanName.split(' ').length !== 2 || cleanName.split(' ').some(part => part.length < 2)) { report(new Error('يجب أن يتكون اسم الموظف من كلمتين فقط.')); return; }
+    if (!cleanName || cleanName.split(' ').length > 2 || cleanName.includes('@')) { report(new Error('اسم الموظف يمكن أن يكون كلمة واحدة أو كلمتين كحد أقصى.')); return; }
     setBusy(true);
     setError('');
     try {
@@ -1400,8 +1400,8 @@ function AdminCreateOrderDialog({ round, busy, onCreate }) {
 
     const cleanName = name.trim();
 
-    if (cleanName.replace(/\s+/g, ' ').split(' ').length !== 2 || cleanName.replace(/\s+/g, ' ').split(' ').some(part => part.length < 2)) {
-      setLocalError('اكتب اسم الموظف من كلمتين فقط.');
+    if (!cleanName.trim() || cleanName.replace(/\s+/g, ' ').split(' ').length > 2 || cleanName.includes('@')) {
+      setLocalError('اكتب اسم الموظف بكلمة واحدة أو كلمتين كحد أقصى.');
       return;
     }
 
@@ -1660,8 +1660,8 @@ function GuestPage({ token, onBack }) {
     }
 
     const cleanEmployeeName = name.trim().replace(/\s+/g, ' ');
-    if (cleanEmployeeName.split(' ').length !== 2 || cleanEmployeeName.split(' ').some(part => part.length < 2)) {
-      setError('اكتب اسمك الثنائي فقط: الاسم الأول واسم العائلة.');
+    if (!cleanEmployeeName || cleanEmployeeName.split(' ').length > 2 || cleanEmployeeName.includes('@')) {
+      setError('اكتب اسمك بكلمة واحدة أو كلمتين كحد أقصى.');
       return;
     }
 
@@ -1703,7 +1703,7 @@ function GuestPage({ token, onBack }) {
         setError(
           message.includes('ROUND_CLOSED') ? 'انتهى استقبال الطلبات لهذه الجولة.' :
           message.includes('DUPLICATE_EMPLOYEE_ORDER') ? 'يوجد طلب مسجل بهذا الاسم بالفعل. تواصل مع المسؤول إذا أردت تعديله.' :
-          message.includes('INVALID_EMPLOYEE_NAME') ? 'اكتب اسمك الثنائي فقط.' :
+          message.includes('INVALID_EMPLOYEE_NAME') ? 'اكتب اسمك بكلمة واحدة أو كلمتين كحد أقصى.' :
           message.includes('EMPLOYEE_NOT_APPROVED') ? 'هذا الاسم غير موجود في قائمة الموظفين المعتمدة. تواصل مع المسؤول لإضافتك.' :
           'تعذر إرسال الطلب. حاول مرة أخرى أو تواصل مع المسؤول.'
         );
