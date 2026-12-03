@@ -616,7 +616,7 @@ function App() {
   };
 
   const saveOrder = async (order, next) => {
-    const cleanEmployeeName = String(next.employee_name || '').trim().replace(/\\s+/g, ' ');
+    const cleanEmployeeName = String(next.employee_name || '').trim().replace(/\s+/g, ' ');
     if (cleanEmployeeName.split(' ').length !== 2 || cleanEmployeeName.split(' ').some(part => part.length < 2)) {
       report(new Error('اسم الموظف يجب أن يتكون من كلمتين فقط.'));
       return false;
