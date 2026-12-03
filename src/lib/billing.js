@@ -7,12 +7,15 @@ export const cleanItemLabel = (name = '') => String(name)
   .trim();
 
 export const normalizeItemName = (name = '') => cleanItemLabel(name)
+  .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '')
   .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
   .replace(/[أإآٱ]/g, 'ا')
   .replace(/ى/g, 'ي')
-  .replace(/[.,،؛:!?؟()[\]{}"'`]/g, ' ')
+  .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660))
+  .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x06F0))
+  .replace(/[‐‑‒–—―]/g, '-')
+  .replace(/[.,،؛:!?؟()[\]{}"'\`]/g, ' ')
   .replace(/\s+/g, ' ')
-  // Treat Arabic conjunction spacing consistently: "زيت وليمون" = "زيت و ليمون"
   .replace(/\s+و\s+/g, ' و')
   .replace(/\s+و(?=\S)/g, ' و')
   .replace(/\s+/g, ' ')
