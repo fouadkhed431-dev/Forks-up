@@ -499,7 +499,7 @@ function App() {
   };
 
   const saveEmployee = async employee => {
-    const cleanName = String(employee.employee_name || '').trim().replace(/\\s+/g, ' ');
+    const cleanName = String(employee.employee_name || '').trim().replace(/\s+/g, ' ');
     if (cleanName.split(' ').length !== 2 || cleanName.split(' ').some(part => part.length < 2)) { report(new Error('يجب أن يتكون اسم الموظف من كلمتين فقط.')); return; }
     setBusy(true);
     setError('');
@@ -537,7 +537,7 @@ function App() {
   };
 
   const addEmployee = async employee => {
-    const cleanName = String(employee.employee_name || '').trim().replace(/\\s+/g, ' ');
+    const cleanName = String(employee.employee_name || '').trim().replace(/\s+/g, ' ');
     if (cleanName.split(' ').length !== 2 || cleanName.split(' ').some(part => part.length < 2)) {
       report(new Error('يجب كتابة الاسم الثنائي فقط: الاسم الأول واسم العائلة.'));
       return false;
@@ -616,13 +616,19 @@ function App() {
   };
 
   const saveOrder = async (order, next) => {
+    const cleanEmployeeName = String(next.employee_name || '').trim().replace(/\\s+/g, ' ');
+    if (cleanEmployeeName.split(' ').length !== 2 || cleanEmployeeName.split(' ').some(part => part.length < 2)) {
+      report(new Error('اسم الموظف يجب أن يتكون من كلمتين فقط.'));
+      return false;
+    }
+
     setBusy(true);
     setError('');
 
     try {
       const { error: saveError } = await supabase.rpc('admin_save_order', {
         p_order_id: order.id,
-        p_employee_name: next.employee_name,
+        p_employee_name: cleanEmployeeName,
         p_items: toItemsPayload(next.items)
       });
 
@@ -1151,7 +1157,7 @@ function EmployeeDirectoryPanel({ employees = [], busy, onSave, onMove, onAdd, o
   const add = async event => {
     event.preventDefault();
     setLocalError('');
-    const cleanName = newName.trim().replace(/\\s+/g, ' ');
+    const cleanName = newName.trim().replace(/\s+/g, ' ');
     if (cleanName.split(' ').length !== 2 || cleanName.split(' ').some(part => part.length < 2)) {
       setLocalError('يجب كتابة الاسم الثنائي فقط: الاسم الأول واسم العائلة.');
       return;
@@ -1375,8 +1381,8 @@ function AdminCreateOrderDialog({ round, busy, onCreate }) {
 
     const cleanName = name.trim();
 
-    if (cleanName.length < 2) {
-      setLocalError('اكتب اسم الشخص بشكل صحيح.');
+    if (cleanName.replace(/\s+/g, ' ').split(' ').length !== 2 || cleanName.replace(/\s+/g, ' ').split(' ').some(part => part.length < 2)) {
+      setLocalError('اكتب اسم الموظف من كلمتين فقط.');
       return;
     }
 
