@@ -1684,7 +1684,8 @@ function GuestPage({ token, onBack }) {
         setError(
           message.includes('ROUND_CLOSED') ? 'انتهى استقبال الطلبات لهذه الجولة.' :
           message.includes('DUPLICATE_EMPLOYEE_ORDER') ? 'يوجد طلب مسجل بهذا الاسم بالفعل. تواصل مع المسؤول إذا أردت تعديله.' :
-          message.includes('INVALID_EMPLOYEE_NAME') ? 'اكتب اسمك الثنائي فقط.' :\n          message.includes('EMPLOYEE_NOT_APPROVED') ? 'هذا الاسم غير موجود في قائمة الموظفين المعتمدة. تواصل مع المسؤول لإضافتك.' :
+          message.includes('INVALID_EMPLOYEE_NAME') ? 'اكتب اسمك الثنائي فقط.' :
+          message.includes('EMPLOYEE_NOT_APPROVED') ? 'هذا الاسم غير موجود في قائمة الموظفين المعتمدة. تواصل مع المسؤول لإضافتك.' :
           'تعذر إرسال الطلب. حاول مرة أخرى أو تواصل مع المسؤول.'
         );
 
