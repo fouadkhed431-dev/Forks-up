@@ -2191,23 +2191,36 @@ function InvoicePanel({ round, busy, onSave, onPriceSave }) {
         // Mount only the requested invoice image; rendering every employee's
         // hidden image at once can freeze mobile browsers on large rounds.
         await new Promise(resolve => requestAnimationFrame(resolve));
-        const node = imageRefs.current[imageTarget.key];
-        if (!node) throw new Error('Invoice image is not ready');
-        const dataUrl = await toPng(node, { pixelRatio: 2, backgroundColor: '#f7f3e9', cacheBust: true });
-        const response = await fetch(dataUrl);
-        const blob = await response.blob();
-        const file = new File([blob], imageTarget.fileName, { type: 'image/png' });
+        const nodes = imageTarget.key === 'group'
+          ? (imageRefs.current.group || [])
+          : [imageRefs.current[imageTarget.key]].filter(Boolean);
+        if (!nodes.length) throw new Error('Invoice image is not ready');
+        const files = [];
+        for (let index = 0; index < nodes.length; index++) {
+          const dataUrl = await toPng(nodes[index], { pixelRatio: 3, backgroundColor: '#f7f3e9', cacheBust: true });
+          const response = await fetch(dataUrl);
+          const blob = await response.blob();
+          const name = imageTarget.key === 'group'
+            ? imageTarget.fileName.replace(/\\.png$/i, `-${String(index + 1).padStart(2, '0')}.png`)
+            : imageTarget.fileName;
+          files.push(new File([blob], name, { type: 'image/png' }));
+        }
 
-        if (imageTarget.share && navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
-          await navigator.share({ files: [file], title: 'Forks Up', text: 'كشف حساب من Forks Up · Hall 213' });
+        if (imageTarget.share && navigator.share && (!navigator.canShare || navigator.canShare({ files }))) {
+          await navigator.share({ files, title: 'Forks Up', text: `كشف الحساب الجماعي من Forks Up · Hall 213 (${files.length} صور)` });
         } else {
-          const link = document.createElement('a');
-          link.href = dataUrl;
-          link.download = imageTarget.fileName;
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
-          if (imageTarget.share) openWhatsAppMessage('تم تجهيز صورة كشف الحساب. أرفق الصورة التي تم تنزيلها في هذه المحادثة.');
+          for (const file of files) {
+            const url = URL.createObjectURL(file);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = file.name;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+            await new Promise(resolve => window.setTimeout(resolve, 350));
+          }
+          if (imageTarget.share) openWhatsAppMessage(`تم تجهيز كشف الحساب الجماعي في ${files.length} صور عالية الدقة. أرفق الصور التي تم تنزيلها في هذه المحادثة.`);
         }
       } catch (err) {
         console.error(err);
@@ -2313,7 +2326,15 @@ function InvoicePanel({ round, busy, onSave, onPriceSave }) {
 
     {imageTarget && missingPrices.length === 0 && <div style={{ position: 'fixed', left: '-10000px', top: 0, width: '820px', pointerEvents: 'none' }} aria-hidden="true">
       {imageTarget.key === 'group' ? (
-        <InvoiceImageCard refCallback={node => { imageRefs.current.group = node; }} round={round} title="كشف الحساب الجماعي" people={result.people.map(person => ({ name: person, bill: result.bills[person] }))} grandTotal={result.grandTotal} />
+        (() => {
+          const people = result.people.map(person => ({ name: person, bill: result.bills[person] }));
+          const pages = [];
+          for (let i = 0; i < people.length; i += 3) pages.push(people.slice(i, i + 3));
+          return pages.map((page, index) => <InvoiceImageCard key={index} refCallback={node => {
+            if (!imageRefs.current.group) imageRefs.current.group = [];
+            imageRefs.current.group[index] = node;
+          }} round={round} title={`كشف الحساب الجماعي · الصفحة ${index + 1} من ${pages.length}`} people={page} grandTotal={page.reduce((sum, person) => sum + Number(person.bill.total || 0), 0)} />);
+        })()
       ) : (
         <InvoiceImageCard refCallback={node => { imageRefs.current[imageTarget.key] = node; }} round={round} title={`كشف حساب: ${imageTarget.key}`} people={[{ name: imageTarget.key, bill: result.bills[imageTarget.key] }]} grandTotal={result.bills[imageTarget.key]?.total || 0} />
       )}
