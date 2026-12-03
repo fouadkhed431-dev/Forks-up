@@ -580,6 +580,28 @@ function App() {
     finally { setBusy(false); }
   };
 
+  const deleteEmployee = async employee => {
+    if (!window.confirm(`حذف "${employee.employee_name}" من دليل الموظفين؟ إذا كان مرتبطًا بطلبات أو مشاركات سابقة فسيتم إخفاؤه بدلًا من حذف تاريخه.`)) return;
+    setBusy(true);
+    try {
+      const [{ count: orderCount, error: orderError }, { count: sharedCount, error: sharedError }] = await Promise.all([
+        supabase.from('orders').select('id', { count: 'exact', head: true }).eq('employee_id', employee.id),
+        supabase.from('order_items').select('id', { count: 'exact', head: true }).contains('participant_ids', [employee.id])
+      ]);
+      if (orderError) throw orderError;
+      if (sharedError) throw sharedError;
+      const hasHistory = (orderCount || 0) > 0 || (sharedCount || 0) > 0;
+      const { error: deleteError } = hasHistory
+        ? await supabase.from('employee_directory').update({ is_active: false }).eq('id', employee.id)
+        : await supabase.from('employee_directory').delete().eq('id', employee.id);
+      if (deleteError) throw deleteError;
+      await loadEmployees();
+      if (activeId) await loadRound(activeId);
+      flash(hasHistory ? 'الاسم مرتبط بسجلات سابقة؛ تم إخفاؤه مع الحفاظ على التاريخ والفواتير' : 'تم حذف الموظف من الدليل');
+    } catch (err) { report(err); }
+    finally { setBusy(false); }
+  };
+
   const moveEmployee = async (employee, direction) => {
     const group = employees.filter(row => (row.category || '') === (employee.category || '')).sort((a,b) => (a.sort_order || 0)-(b.sort_order || 0));
     const index = group.findIndex(row => row.id === employee.id);
@@ -617,10 +639,6 @@ function App() {
 
   const saveOrder = async (order, next) => {
     const cleanEmployeeName = String(next.employee_name || '').trim().replace(/\s+/g, ' ');
-    if (cleanEmployeeName.split(' ').length !== 2 || cleanEmployeeName.split(' ').some(part => part.length < 2)) {
-      report(new Error('اسم الموظف يجب أن يتكون من كلمتين فقط.'));
-      return false;
-    }
 
     setBusy(true);
     setError('');
@@ -944,7 +962,7 @@ function App() {
           <div><h3>إدارة الموظفين</h3><p className="muted">تعديل الأسماء المسجلة، تقسيم الموظفين إلى مجموعات، والتحكم في ترتيب ظهورهم.</p></div>
           <button type="button" className="secondary" onClick={()=>setShowEmployeeManager(value=>!value)}>{showEmployeeManager ? 'إخفاء القائمة' : `إدارة ${employees.length} موظف`}</button>
         </div>
-        {showEmployeeManager && <EmployeeDirectoryPanel employees={employees} busy={busy} onSave={saveEmployee} onMove={moveEmployee} onAdd={addEmployee} onArchive={setEmployeeActive} />}
+        {showEmployeeManager && <EmployeeDirectoryPanel employees={employees} busy={busy} onSave={saveEmployee} onMove={moveEmployee} onAdd={addEmployee} onArchive={setEmployeeActive} onDelete={deleteEmployee} />}
       </section>
 
       <section className="panel card" style={{ marginTop: 24 }}>
@@ -1141,7 +1159,7 @@ function Stat({ label, value, onClick }) {
 
 // نافذة عرض أسماء المشاركين
 
-function EmployeeDirectoryPanel({ employees = [], busy, onSave, onMove, onAdd, onArchive }) {
+function EmployeeDirectoryPanel({ employees = [], busy, onSave, onMove, onAdd, onArchive, onDelete }) {
   const [drafts, setDrafts] = useState({});
   const [newName, setNewName] = useState('');
   const [newCategory, setNewCategory] = useState('');
@@ -1196,6 +1214,7 @@ function EmployeeDirectoryPanel({ employees = [], busy, onSave, onMove, onAdd, o
               </>}
               <button type="button" className="primary small-btn" disabled={busy} onClick={()=>onSave({...person,...draft})}>حفظ</button>
               <button type="button" className="secondary small-btn" disabled={busy} onClick={()=>onArchive(person,!showArchived)}>{showArchived ? 'إعادة تفعيل' : 'إيقاف'}</button>
+              <button type="button" className="text-btn danger" disabled={busy} onClick={()=>onDelete(person)}>حذف</button>
             </div>
           </div>;
         })}
@@ -1923,10 +1942,10 @@ function EditOrder({ order, employeeNames = [], busy, onCancel, onSave }) {
         <option value="individual">فردي</option>
         <option value="shared">مشترك</option>
       </select>
-      {item.kind === 'shared' && <div className="participant-picker" style={{display:"grid",gap:8,padding:10,border:"1px solid var(--line,#e6dfd0)",borderRadius:10}}><b>المشاركون</b>
+      {item.kind === 'shared' && <div className="participant-picker" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(165px,1fr))",gap:8,padding:12,border:"1px solid var(--line,#e6dfd0)",borderRadius:10,direction:"rtl"}}><b style={{gridColumn:"1/-1"}}>المشاركون — اختر الأسماء المطلوبة</b>
         {employeeNames.filter(person => person !== name.trim()).map(person => {
           const selected = (item.participantsText || '').split(/[،,]/).map(x => x.trim()).includes(person);
-          return <label key={person}><input type="checkbox" checked={selected} onChange={e => {
+          return <label key={person} style={{display:"flex",alignItems:"center",gap:9,padding:"9px 10px",border:"1px solid var(--line,#e6dfd0)",borderRadius:8,margin:0,textAlign:"right",cursor:"pointer"}}><input style={{width:18,height:18,flex:"0 0 auto",margin:0}} type="checkbox" checked={selected} onChange={e => {
             const selectedNames = (item.participantsText || '').split(/[،,]/).map(x => x.trim()).filter(Boolean);
             const next = e.target.checked ? [...selectedNames, person] : selectedNames.filter(x => x !== person);
             patch(item.id, { participantsText: next.join('، ') });
