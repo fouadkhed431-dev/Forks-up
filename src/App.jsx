@@ -1505,8 +1505,8 @@ function AdminCreateOrderDialog({ round, busy, onCreate }) {
             )}
           </div>
 
-          {round.menu_items?.length
-            ? <MenuItemPicker menuItems={round.menu_items} item={item} onChange={patch => patchItem(item.key, patch)} />
+          {round.menuItems?.length
+            ? <MenuItemPicker menuItems={round.menuItems} item={item} onChange={patch => patchItem(item.key, patch)} />
             : <select required value={item.description} onChange={e => patchItem(item.key, e.target.value === '__custom__' ? { description: '', customRequest: true } : { description: e.target.value, customRequest: false })}>
                 <option value="">اختر الصنف</option>
                 {[...new Set((round.orders || []).flatMap(order => (order.order_items || []).map(row => row.description)).filter(Boolean))].map(description => <option key={description} value={description}>{description}</option>)}
@@ -1923,7 +1923,7 @@ function OrdersPanel({ round, busy, onSave, onDelete, onCreate, onToggle }) {
             onSave={next => onSave(order, next)}
             onDelete={() => onDelete(order)}
             employeeNames={[...(round.employeeNames || []), ...getParticipants(round.orders || [])]}
-            menuItems={round.menu_items || []}
+            menuItems={round.menuItems || []}
             availableItems={[...new Set((round.orders || []).flatMap(existing => (existing.order_items || []).map(row => row.description)).filter(Boolean))]}
           />)}
         </div>}
