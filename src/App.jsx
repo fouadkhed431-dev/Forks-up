@@ -2045,8 +2045,8 @@ function RestaurantOrderSummary({ round }) {
     const categories = new Map();
     const menuItems = round.menuItems || round.menu_items || [];
     const categoryNames = {
-      Fish: 'أسماك', 'السمك': 'أسماك',
-      Shrimp: 'جمبري', 'الجمبري': 'جمبري',
+      Fish: 'أسماك', 'السمك': 'أسماك', 'أسماك': 'أسماك',
+      Shrimp: 'جمبري', 'الجمبري': 'جمبري', 'جمبري': 'جمبري',
       Soups: 'شوربة', 'الشوربات': 'شوربة',
       'Rice & Sides': 'الأرز والأطباق الجانبية', 'الأرز والأطباق الجانبية': 'الأرز والأطباق الجانبية',
       Salads: 'سلطات', 'السلطات': 'سلطات',
@@ -2073,23 +2073,30 @@ function RestaurantOrderSummary({ round }) {
           .sort((x,y)=>normalizeItemName(y.name).length-normalizeItemName(x.name).length)[0];
         const rawCategory = menuItem?.category || prefixCategory || 'أصناف أخرى';
         const category = categoryNames[rawCategory] || rawCategory;
+        const matchedIndex = menuItem
+          ? remainder.findIndex(part => normalizeItemName(part).includes(normalizeItemName(menuItem.name)))
+          : -1;
+        let productName = '';
         let detailParts = [];
-        if (menuItem) {
-          detailParts = [menuItem.subcategory, menuItem.preparation].filter(Boolean);
-          const matchedName = remainder.find(part => normalizeItemName(part).includes(normalizeItemName(menuItem.name)));
-          const variant = matchedName
-            ? matchedName.replace(new RegExp(menuItem.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '').replace(/^\s*[—–-]\s*/, '').trim()
-            : '';
-          if (variant) detailParts.push(variant);
-          if (!detailParts.length) detailParts = remainder;
+        if (category === 'أسماك') {
+          productName = menuItem?.subcategory || remainder[0] || 'سمك';
+          detailParts = [menuItem?.preparation, ...remainder.slice(Math.max(1, matchedIndex + 1))].filter(Boolean);
+        } else if (category === 'جمبري') {
+          productName = 'جمبري';
+          detailParts = [menuItem?.preparation, ...remainder.slice(Math.max(0, matchedIndex + 1))].filter(Boolean);
+        } else if (menuItem) {
+          productName = menuItem.name || remainder[0] || category;
+          detailParts = remainder.slice(Math.max(0, matchedIndex + 1));
         } else {
-          detailParts = remainder;
+          productName = remainder[0] || category;
+          detailParts = remainder.slice(1);
         }
-        const detail = cleanItemLabel(detailParts.join(' — ')) || label;
-        const key = normalizeItemName(detail);
+        productName = cleanItemLabel(productName) || category;
+        const detail = cleanItemLabel(detailParts.join(' — '));
+        const key = normalizeItemName(productName + '|' + detail);
         if (!categories.has(category)) categories.set(category, new Map());
         const items = categories.get(category);
-        const current = items.get(key) || { key: category + '|' + key, label: detail, quantity: 0, employees: new Map() };
+        const current = items.get(key) || { key: category + '|' + key, label: productName, detail, quantity: 0, employees: new Map() };
         const quantity = Math.max(1, Number(item.quantity) || 1);
         current.quantity += quantity;
         const employee = String(order.employee_name || '').trim() || 'غير محدد';
@@ -2162,6 +2169,7 @@ function RestaurantOrderSummary({ round }) {
             {category.items.map(item => <div key={item.key} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: 8, alignItems: 'center', padding: '12px 2px', borderBottom: '1px solid var(--line,#e6dfd0)' }}>
               <div>
                 <b>{item.label}</b>
+                {item.detail && <div style={{ fontSize: 14, fontWeight: 600, marginTop: 5 }}>{item.detail}</div>}
                 <div className="muted" style={{ fontSize: 13, marginTop: 5 }}>
                   {item.employees.map(([name, quantity]) => `${name} (${quantity})`).join(' · ')}
                 </div>
