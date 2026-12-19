@@ -78,6 +78,7 @@ function App() {
   const [roundSearch, setRoundSearch] = useState('');
   const [restaurants, setRestaurants] = useState([]);
   const [employees, setEmployees] = useState([]);
+  const [employeeNameRequests, setEmployeeNameRequests] = useState([]);
   const [showEmployeeManager, setShowEmployeeManager] = useState(false);
 
 
@@ -149,10 +150,15 @@ function App() {
 
   const loadEmployees = useCallback(async () => {
     if (!session?.user?.id) return [];
-    const { data, error: queryError } = await supabase.from('employee_directory').select('id,employee_name,category,sort_order,normalized_name,is_active').order('sort_order').order('category').order('employee_name');
-    if (queryError) throw queryError;
-    setEmployees(data || []);
-    return data || [];
+    const [directoryResult, requestsResult] = await Promise.all([
+      supabase.from('employee_directory').select('id,employee_name,category,sort_order,normalized_name,is_active').order('sort_order').order('category').order('employee_name'),
+      supabase.from('employee_name_requests').select('id,round_id,requested_name,created_at,status').eq('status','pending').order('created_at',{ascending:true})
+    ]);
+    if (directoryResult.error) throw directoryResult.error;
+    if (requestsResult.error) throw requestsResult.error;
+    setEmployees(directoryResult.data || []);
+    setEmployeeNameRequests(requestsResult.data || []);
+    return directoryResult.data || [];
   }, [session?.user?.id]);
 
   const loadRounds = useCallback(async () => {
@@ -536,10 +542,38 @@ function App() {
     } finally { setBusy(false); }
   };
 
+  const approveEmployeeNameRequest = async request => {
+    setBusy(true);
+    setError('');
+    try {
+      const { error: approveError } = await supabase.rpc('approve_employee_name_request', { p_request_id: request.id });
+      if (approveError) {
+        if (approveError.message?.includes('EMPLOYEE_NAME_ALREADY_EXISTS')) throw new Error('هذا الاسم أُضيف بالفعل إلى دليل الموظفين.');
+        throw approveError;
+      }
+      await loadEmployees();
+      if (activeId) await loadRound(activeId);
+      flash(`تم اعتماد وإضافة ${request.requested_name} إلى قائمة الموظفين`);
+    } catch (err) { report(err); }
+    finally { setBusy(false); }
+  };
+
+  const dismissEmployeeNameRequest = async request => {
+    if (!window.confirm(`رفض طلب إضافة الاسم "${request.requested_name}"؟`)) return;
+    setBusy(true);
+    try {
+      const { error: dismissError } = await supabase.rpc('dismiss_employee_name_request', { p_request_id: request.id });
+      if (dismissError) throw dismissError;
+      await loadEmployees();
+      flash('تم رفض طلب إضافة الاسم');
+    } catch (err) { report(err); }
+    finally { setBusy(false); }
+  };
+
   const addEmployee = async employee => {
     const cleanName = String(employee.employee_name || '').trim().replace(/\s+/g, ' ');
-    if (cleanName.split(' ').length !== 2 || cleanName.split(' ').some(part => part.length < 2)) {
-      report(new Error('يجب كتابة الاسم الثنائي فقط: الاسم الأول واسم العائلة.'));
+    if (!cleanName || cleanName.split(' ').length > 2 || cleanName.includes('@')) {
+      report(new Error('اكتب الاسم بكلمة واحدة أو كلمتين كحد أقصى.'));
       return false;
     }
     setBusy(true);
@@ -962,7 +996,7 @@ function App() {
           <div><h3>إدارة الموظفين</h3><p className="muted">تعديل الأسماء المسجلة، تقسيم الموظفين إلى مجموعات، والتحكم في ترتيب ظهورهم.</p></div>
           <button type="button" className="secondary" onClick={()=>setShowEmployeeManager(value=>!value)}>{showEmployeeManager ? 'إخفاء القائمة' : `إدارة ${employees.length} موظف`}</button>
         </div>
-        {showEmployeeManager && <EmployeeDirectoryPanel employees={employees} busy={busy} onSave={saveEmployee} onMove={moveEmployee} onAdd={addEmployee} onArchive={setEmployeeActive} onDelete={deleteEmployee} />}
+        {showEmployeeManager && <EmployeeDirectoryPanel employees={employees} requests={employeeNameRequests} busy={busy} onSave={saveEmployee} onMove={moveEmployee} onAdd={addEmployee} onArchive={setEmployeeActive} onDelete={deleteEmployee} onApproveRequest={approveEmployeeNameRequest} onDismissRequest={dismissEmployeeNameRequest} />}
       </section>
 
       <section className="panel card" style={{ marginTop: 24 }}>
@@ -1159,7 +1193,7 @@ function Stat({ label, value, onClick }) {
 
 // نافذة عرض أسماء المشاركين
 
-function EmployeeDirectoryPanel({ employees = [], busy, onSave, onMove, onAdd, onArchive, onDelete }) {
+function EmployeeDirectoryPanel({ employees = [], requests = [], busy, onSave, onMove, onAdd, onArchive, onDelete, onApproveRequest, onDismissRequest }) {
   const [drafts, setDrafts] = useState({});
   const [newName, setNewName] = useState('');
   const [newCategory, setNewCategory] = useState('');
@@ -1176,8 +1210,8 @@ function EmployeeDirectoryPanel({ employees = [], busy, onSave, onMove, onAdd, o
     event.preventDefault();
     setLocalError('');
     const cleanName = newName.trim().replace(/\s+/g, ' ');
-    if (cleanName.split(' ').length !== 2 || cleanName.split(' ').some(part => part.length < 2)) {
-      setLocalError('يجب كتابة الاسم الثنائي فقط: الاسم الأول واسم العائلة.');
+    if (!cleanName || cleanName.split(' ').length > 2 || cleanName.includes('@')) {
+      setLocalError('اكتب الاسم بكلمة واحدة أو كلمتين كحد أقصى.');
       return;
     }
     const ok = await onAdd({ employee_name: cleanName, category: newCategory.trim() });
@@ -1185,7 +1219,14 @@ function EmployeeDirectoryPanel({ employees = [], busy, onSave, onMove, onAdd, o
   };
 
   return <div style={{display:'grid',gap:16,marginTop:16}}>
-    <div className="muted" style={{fontSize:13}}>أضف الموظفين المعتمدين، وعدّل الاسم أو المجموعة والترتيب. إيقاف الموظف يخفيه من قائمة الطلب دون حذف طلباته أو فواتيره السابقة. الاسم المطلوب كلمتان فقط.</div>
+    <div className="muted" style={{fontSize:13}}>راجع طلبات إضافة الأسماء الجديدة ووافق عليها قبل ظهورها في قائمة تسجيل الطلبات. يمكنك أيضًا إدارة الأسماء المعتمدة والمجموعات والترتيب. الاسم كلمة واحدة أو كلمتان.</div>
+    <section className="card" style={{display:'grid',gap:10,padding:14,border:'1px solid var(--line,#e6dfd0)'}}>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8,flexWrap:'wrap'}}><b>طلبات إضافة أسماء جديدة</b><span className="muted">{requests.length} طلب قيد المراجعة</span></div>
+      {!requests.length ? <div className="empty-inline">لا توجد طلبات أسماء جديدة حاليًا.</div> : requests.map(request=><div key={request.id} style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,flexWrap:'wrap',padding:'10px 0',borderTop:'1px solid var(--line,#e6dfd0)'}}>
+        <div><b>{request.requested_name}</b><small className="muted" style={{display:'block'}}>{new Date(request.created_at).toLocaleString('ar-EG')}</small></div>
+        <div style={{display:'flex',gap:6}}><button type="button" className="primary small-btn" disabled={busy} onClick={()=>onApproveRequest(request)}>موافقة وإضافة</button><button type="button" className="secondary small-btn" disabled={busy} onClick={()=>onDismissRequest(request)}>رفض</button></div>
+      </div>)}
+    </section>
     <form onSubmit={add} className="card" style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))',gap:10,padding:14,border:'1px solid var(--line,#e6dfd0)'}}>
       <label>إضافة موظف جديد<input required value={newName} maxLength="100" placeholder="مثال: أحمد محمد" onChange={e=>setNewName(e.target.value)}/></label>
       <label>المجموعة / القسم<input list="employee-category-options" value={newCategory} maxLength="60" placeholder="مثلاً: الهندسة" onChange={e=>setNewCategory(e.target.value)}/></label>
@@ -1613,6 +1654,9 @@ function GuestPage({ token, onBack }) {
   const [items, setItems] = useState([{ key: crypto.randomUUID(), description: '', quantity: 1, kind: 'individual', participantsText: '', customRequest: false }]);
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [nameRequestBusy, setNameRequestBusy] = useState(false);
+  const [nameRequestSent, setNameRequestSent] = useState(false);
+  const [nameRequestError, setNameRequestError] = useState('');
 
   useEffect(() => {
     let live = true;
@@ -1640,6 +1684,8 @@ function GuestPage({ token, onBack }) {
     ? (round?.employee_names || []).filter(person => person.toLocaleLowerCase('ar').startsWith(name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('ar'))).slice(0, 6)
     : [];
   const menuUrls = menuPaths.map(path => ({ path, url: supabase.storage.from('round-menus').getPublicUrl(path).data.publicUrl }));
+  const cleanTypedName = name.trim().replace(/\\s+/g, ' ');
+  const nameIsApproved = (round?.employee_names || []).some(person => person.toLocaleLowerCase('ar') === cleanTypedName.toLocaleLowerCase('ar'));
 
   const closed = !round || round.status !== 'open' ||
     (round.deadline && new Date(round.deadline).getTime() <= Date.now());
@@ -1668,7 +1714,7 @@ function GuestPage({ token, onBack }) {
       person.toLocaleLowerCase('ar') === cleanEmployeeName.toLocaleLowerCase('ar')
     );
     if (!approvedName) {
-      setError('اختر اسمك من قائمة الموظفين المعتمدة أو تواصل مع المسؤول لإضافتك.');
+      setError('اسمك غير معتمد بعد. أرسل طلب إضافة الاسم وانتظر موافقة المسؤول.');
       return;
     }
 
@@ -1756,11 +1802,30 @@ function GuestPage({ token, onBack }) {
 
         <form onSubmit={submit}>
           <label htmlFor="guest-employee-name">اسمك</label>
-          <input id="guest-employee-name" required minLength="2" maxLength="100" autoComplete="off" value={name} onChange={e => setName(e.target.value)} placeholder="اختر اسمك الثنائي من القائمة" />
+          <input id="guest-employee-name" required minLength="1" maxLength="100" autoComplete="off" value={name} onChange={e => { setName(e.target.value); setNameRequestSent(false); setNameRequestError(''); }} placeholder="اختر اسمك من القائمة أو اكتبه لطلب إضافته" />
           {employeeSuggestions.length > 0 && <div className="employee-suggestions" role="listbox" aria-label="الأسماء المطابقة">
             {employeeSuggestions.map(person => <button type="button" role="option" key={person} onClick={() => setName(person)}>{person}</button>)}
           </div>}
-          {name.trim().length >= 2 && employeeSuggestions.length === 0 && <small className="employee-name-hint">لا توجد أسماء مطابقة — أكمل كتابة اسمك بالكامل.</small>}
+          {name.trim().length >= 1 && employeeSuggestions.length === 0 && !nameIsApproved && <div style={{display:'grid',gap:7,marginTop:8}}>
+            <small className="employee-name-hint">اسمك غير موجود في القائمة المعتمدة.</small>
+            <button type="button" className="secondary small-btn" disabled={nameRequestBusy || nameRequestSent} onClick={async()=>{
+              const normalized=cleanTypedName;
+              if(!normalized || normalized.split(' ').length>2 || normalized.includes('@')) { setNameRequestError('اكتب اسمك بكلمة واحدة أو كلمتين كحد أقصى.'); return; }
+              setNameRequestBusy(true); setNameRequestError('');
+              try {
+                const {error:requestError}=await supabase.rpc('request_employee_name',{p_token:token,p_employee_name:normalized});
+                if(requestError) {
+                  const message=requestError.message||'';
+                  if(message.includes('EMPLOYEE_NAME_ALREADY_EXISTS')) setNameRequestError('الاسم موجود بالفعل بالقائمة، حدّث الصفحة أو تواصل مع المسؤول لإعادة تفعيله.');
+                  else if(message.includes('INVALID_EMPLOYEE_NAME')) setNameRequestError('اكتب اسمك بكلمة واحدة أو كلمتين كحد أقصى.');
+                  else setNameRequestError('تعذر إرسال الطلب. حاول مرة أخرى.');
+                } else setNameRequestSent(true);
+              } catch { setNameRequestError('تعذر الاتصال بالخادم. حاول مرة أخرى.'); }
+              finally { setNameRequestBusy(false); }
+            }}>{nameRequestBusy?'جارٍ إرسال الطلب...':nameRequestSent?'تم إرسال طلب الإضافة للمسؤول':'طلب إضافة اسمي'}</button>
+            {nameRequestSent && <small className="hint">سيظهر اسمك في القائمة بعد موافقة المسؤول. حدّث الصفحة بعد الموافقة لتسجيل طلبك.</small>}
+            {nameRequestError && <small className="inline-error">{nameRequestError}</small>}
+          </div>}
 
           <div className="form-divider" />
           <div className="items-title"><b>الأصناف المطلوبة</b><small>أضف كل صنف في سطر مستقل</small></div>
