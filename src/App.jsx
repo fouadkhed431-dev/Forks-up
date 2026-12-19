@@ -1443,19 +1443,11 @@ function AdminCreateOrderDialog({ round, busy, onCreate }) {
         <button type="button" className="icon-btn" onClick={() => document.getElementById('admin-create-order')?.close()}>×</button>
       </div>
 
-      <label>اسم الشخص</label>
-      <input
-        required
-        minLength="2"
-        maxLength="100"
-        value={name}
-        onChange={e => setName(e.target.value)}
-        placeholder="اكتب اسم الشخص"
-        list="forks-up-employee-list"
-      />
-      <datalist id="forks-up-employee-list">
-        {employeeNames.map(name => <option key={name} value={name} />)}
-      </datalist>
+      <label>اسم الموظف</label>
+      <select required value={name} onChange={e => setName(e.target.value)}>
+        <option value="">اختر الموظف من القائمة</option>
+        {employeeNames.map(person => <option key={person} value={person}>{person}</option>)}
+      </select>
 
       <div className="form-divider" />
       <div className="items-title">
@@ -1472,13 +1464,14 @@ function AdminCreateOrderDialog({ round, busy, onCreate }) {
             )}
           </div>
 
-          <input
-            required
-            maxLength="180"
-            value={item.description}
-            onChange={e => patchItem(item.key, { description: e.target.value })}
-            placeholder="مثلاً: تشيز برجر دابل، بطاطس..."
-          />
+          {round.menu_items?.length
+            ? <MenuItemPicker menuItems={round.menu_items} item={item} onChange={patch => patchItem(item.key, patch)} />
+            : <select required value={item.description} onChange={e => patchItem(item.key, e.target.value === '__custom__' ? { description: '', customRequest: true } : { description: e.target.value, customRequest: false })}>
+                <option value="">اختر الصنف</option>
+                {[...new Set((round.orders || []).flatMap(order => (order.order_items || []).map(row => row.description)).filter(Boolean))].map(description => <option key={description} value={description}>{description}</option>)}
+                <option value="__custom__">صنف غير موجود — إدخال يدوي</option>
+              </select>}
+          {item.customRequest && <input required maxLength="180" value={item.description} onChange={e => patchItem(item.key, { description: e.target.value })} placeholder="اكتب اسم الصنف غير الموجود" />}
           <div className="item-controls">
             <label>الكمية
               <input
@@ -1865,12 +1858,13 @@ function OrdersPanel({ round, busy, onSave, onDelete, onCreate, onToggle }) {
             onSave={next => onSave(order, next)}
             onDelete={() => onDelete(order)}
             employeeNames={[...(round.employeeNames || []), ...getParticipants(round.orders || [])]}
+            menuItems={round.menu_items || []}
           />)}
         </div>}
   </div>;
 }
 
-function OrderCard({ order, canEdit, busy, onSave, onDelete, employeeNames = [] }) {
+function OrderCard({ order, canEdit, busy, onSave, onDelete, employeeNames = [], menuItems = [] }) {
   const [editing, setEditing] = useState(false);
 
   if (editing) {
@@ -1878,6 +1872,7 @@ function OrderCard({ order, canEdit, busy, onSave, onDelete, employeeNames = [] 
       <EditOrder
         order={order}
         employeeNames={employeeNames}
+        menuItems={menuItems}
         busy={busy}
         onCancel={() => setEditing(false)}
         onSave={async next => {
@@ -1905,12 +1900,17 @@ function OrderCard({ order, canEdit, busy, onSave, onDelete, employeeNames = [] 
   </div>;
 }
 
-function EditOrder({ order, employeeNames = [], busy, onCancel, onSave }) {
+function EditOrder({ order, employeeNames = [], menuItems = [], busy, onCancel, onSave }) {
   const [name, setName] = useState(order.employee_name);
-  const [items, setItems] = useState((order.order_items || []).map(item => ({
-    ...item,
-    participantsText: (item.participants || []).filter(person => person !== order.employee_name).join('، ')
-  })));
+  const [items, setItems] = useState((order.order_items || []).map(item => {
+    const matched = menuItems.find(row => item.description === row.name || item.description.includes(row.name));
+    return {
+      ...item,
+      menuItemName: matched?.name || '',
+      customRequest: !matched,
+      participantsText: (item.participants || []).filter(person => person !== order.employee_name).join('، ')
+    };
+  }));
 
   const patch = (id, changes) => setItems(old => old.map(item => item.id === id ? { ...item, ...changes } : item));
 
@@ -1939,10 +1939,19 @@ function EditOrder({ order, employeeNames = [], busy, onCancel, onSave }) {
 
   return <form className="edit-order" onSubmit={submit}>
     <label>اسم الموظف</label>
-    <input required minLength="2" maxLength="100" value={name} onChange={e => setName(e.target.value)} />
+    <select required value={name} onChange={e => setName(e.target.value)}>
+      <option value="">اختر الموظف من القائمة</option>
+      {[...new Set([order.employee_name, ...employeeNames])].filter(Boolean).map(person => <option key={person} value={person}>{person}</option>)}
+    </select>
 
     {items.map((item, index) => <div className="edit-item" key={item.id || index}>
-      <input required maxLength="180" value={item.description} onChange={e => patch(item.id, { description: e.target.value })} placeholder="اسم الصنف" />
+      {menuItems.length
+        ? <MenuItemPicker menuItems={menuItems} item={item} onChange={changes => patch(item.id, changes)} />
+        : <select required value={item.description} onChange={e => patch(item.id, { description: e.target.value })}>
+            <option value="">اختر الصنف</option>
+            {[...new Set((order.order_items || []).map(row => row.description).filter(Boolean))].map(description => <option key={description} value={description}>{description}</option>)}
+          </select>}
+      {item.customRequest && <input required maxLength="180" value={item.description} onChange={e => patch(item.id, { description: e.target.value })} placeholder="اكتب اسم الصنف غير الموجود" />}
       <input type="number" min="1" max="99" value={item.quantity} onChange={e => patch(item.id, { quantity: e.target.value })} />
       <select value={item.kind} onChange={e => patch(item.id, { kind: e.target.value })}>
         <option value="individual">فردي</option>
