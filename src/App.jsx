@@ -219,7 +219,7 @@ function App() {
       if (linkError) throw linkError;
     }
     const [menuResult, requestResult, employeeResult, categoriesResult] = await Promise.all([
-      effectiveMenuId ? supabase.from('restaurant_menu_items').select('*').eq('menu_id', effectiveMenuId).eq('active', true).order('sort_order').order('name') : Promise.resolve({ data: [], error: null }),
+      effectiveMenuId ? supabase.from('restaurant_menu_items').select('*').eq('menu_id', effectiveMenuId).order('sort_order').order('name') : Promise.resolve({ data: [], error: null }),
       restaurantId ? supabase.from('menu_item_requests').select('*').eq('round_id', id).order('created_at', { ascending: true }) : Promise.resolve({ data: [], error: null }),
       supabase.from('employee_directory').select('id,employee_name,category,sort_order,normalized_name,is_active').order('sort_order').order('category').order('employee_name'),
       effectiveMenuId ? supabase.from('restaurant_menu_categories').select('*').eq('menu_id', effectiveMenuId).order('sort_order').order('name') : Promise.resolve({ data: [], error: null })
@@ -1924,12 +1924,13 @@ function OrdersPanel({ round, busy, onSave, onDelete, onCreate, onToggle }) {
             onDelete={() => onDelete(order)}
             employeeNames={[...(round.employeeNames || []), ...getParticipants(round.orders || [])]}
             menuItems={round.menu_items || []}
+            availableItems={[...new Set((round.orders || []).flatMap(existing => (existing.order_items || []).map(row => row.description)).filter(Boolean))]}
           />)}
         </div>}
   </div>;
 }
 
-function OrderCard({ order, canEdit, busy, onSave, onDelete, employeeNames = [], menuItems = [] }) {
+function OrderCard({ order, canEdit, busy, onSave, onDelete, employeeNames = [], menuItems = [], availableItems = [] }) {
   const [editing, setEditing] = useState(false);
 
   if (editing) {
@@ -1938,6 +1939,7 @@ function OrderCard({ order, canEdit, busy, onSave, onDelete, employeeNames = [],
         order={order}
         employeeNames={employeeNames}
         menuItems={menuItems}
+        availableItems={availableItems}
         busy={busy}
         onCancel={() => setEditing(false)}
         onSave={async next => {
@@ -1965,14 +1967,14 @@ function OrderCard({ order, canEdit, busy, onSave, onDelete, employeeNames = [],
   </div>;
 }
 
-function EditOrder({ order, employeeNames = [], menuItems = [], busy, onCancel, onSave }) {
+function EditOrder({ order, employeeNames = [], menuItems = [], availableItems = [], busy, onCancel, onSave }) {
   const [name, setName] = useState(order.employee_name);
   const [items, setItems] = useState((order.order_items || []).map(item => {
     const matched = menuItems.find(row => item.description === row.name || item.description.includes(row.name));
     return {
       ...item,
       menuItemName: matched?.name || '',
-      customRequest: !matched,
+      customRequest: false,
       participantsText: (item.participants || []).filter(person => person !== order.employee_name).join('، ')
     };
   }));
@@ -2014,7 +2016,7 @@ function EditOrder({ order, employeeNames = [], menuItems = [], busy, onCancel, 
         ? <MenuItemPicker menuItems={menuItems} item={item} onChange={changes => patch(item.id, changes)} />
         : <select required value={item.description} onChange={e => patch(item.id, { description: e.target.value })}>
             <option value="">اختر الصنف</option>
-            {[...new Set((order.order_items || []).map(row => row.description).filter(Boolean))].map(description => <option key={description} value={description}>{description}</option>)}
+            {[...new Set([...availableItems, ...(order.order_items || []).map(row => row.description)].filter(Boolean))].map(description => <option key={description} value={description}>{description}</option>)}
           </select>}
       {item.customRequest && <input required maxLength="180" value={item.description} onChange={e => patch(item.id, { description: e.target.value })} placeholder="اكتب اسم الصنف غير الموجود" />}
       <input type="number" min="1" max="99" value={item.quantity} onChange={e => patch(item.id, { quantity: e.target.value })} />
